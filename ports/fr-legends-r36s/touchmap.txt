@@ -1,0 +1,19 @@
+# FR Legends on R36S: button -> touched point (x/y, 0 to 1)
+# steering: d-pad and left stick
+left:0.085/0.85    lleft:0.085/0.85
+right:0.273/0.85   lright:0.273/0.85
+r2:0.925/0.87      # throttle
+l2:0.778/0.87      # brake
+a:0.938/0.70       # handbrake
+y:0.519/0.04       # camera
+x:0.955/0.238      # headlights
+start:0.437/0.04   # pause
+toggle:select      # SELECT: cursor <-> driving
+
+# --- menu (cursor on) ---
+menu.b:0.92/0.042      # Back
+menu.l2:0.058/0.49     # left arrow (previous car)
+menu.r2:0.93/0.49      # right arrow (next car)
+step:0.0915/0.083      # each d-pad press moves the cursor one slot
+goto.l1:0.086/0.925    # cursor to the first owned part
+goto.r1:0.77/0.925     # cursor to the first shop part

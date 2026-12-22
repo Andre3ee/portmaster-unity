@@ -1,0 +1,11 @@
+{
+  "package": "com.fengiiley.frlegends",
+  "apk": "base.apk",
+  "source": "apk",
+  "abi": "arm64-v8a",
+  "unity_version": "2022.3.62f2",
+  "version_code": 196,
+  "version_name": "0.4.7",
+  "min_sdk": 23,
+  "target_sdk": 35
+}

@@ -1828,11 +1828,15 @@ jmethodID fj_method_compatible(jclass cls, const char *name, const char *sig, in
     if (!c || !name || !sig) return NULL;
     fj_method *best = NULL;
     int bs = -1;
+    /* C# builds a signature from an object's class name with dots (Lcom.unity3d.player.X;): match with slashes */
+    char want[2048];
+    snprintf(want, sizeof want, "%s", sig);
+    for (char *p = want; *p; p++) if (*p == '.') *p = '/';
     LOCK();
     if (!strcmp(name, "<init>")) {                     /* constructors are not inherited */
         for (fj_method *m = c->methods; m; m = m->next)
-            if (!m->placeholder && !strcmp(m->name, name)) { int s = sig_fit(m->sig, sig); if (s > bs) { bs = s; best = m; } }
-    } else best_method(c, name, sig, is_static, &best, &bs, 0);
+            if (!m->placeholder && !strcmp(m->name, name)) { int s = sig_fit(m->sig, want); if (s > bs) { bs = s; best = m; } }
+    } else best_method(c, name, want, is_static, &best, &bs, 0);
     UNLOCK();
     if (best && strcmp(best->sig, sig)) TRACE("ReflectionHelper: %s.%s%s -> %s", c->name, name, sig, best->sig);
     return best ? (jmethodID)best : get_method(cls, name, sig, is_static, "ReflectionHelper.getMethodID");

@@ -1234,7 +1234,7 @@ H(rh_getCtorID)
     char sig[512];
     snprintf(sig, sizeof sig, "%sV", jstr(a[1]));   /* "(args)" -> "(args)V" */
     if (strchr(jstr(a[1]), ')') && sig[strlen(sig) - 2] != ')') snprintf(sig, sizeof sig, "%s", jstr(a[1]));
-    jmethodID m = (*e)->GetMethodID(e, a[0].l, "<init>", sig);
+    jmethodID m = fj_method_compatible(a[0].l, "<init>", sig, 0);    /* C#'s signature has subclass, dotted names */
     return fj_l((*e)->ToReflectedMethod(e, a[0].l, m, 0));
 }
 H(rh_fieldSig)      { const char *sg = fj_reflected_sig(a[0].l); return fj_l(sg ? fj_string(sg) : NULL); }
@@ -2073,6 +2073,8 @@ void up_android_register(void)
     up_fmod_register();                 /* org.fmod.FMOD for FMOD's Android libraries */
     extern void up_services_register(void);
     up_services_register();             /* Play Billing, In-App Review, java.security/javax.crypto (up_services.c) */
+    extern void up_ump_register(void);
+    up_ump_register();                  /* Google consent + Mobile Ads start-up (up_ump.c) */
     /* android.media's video classes (up_media.c): in the program when the host links the media
        core (ua_host does; the unit tests of this folder do not) */
     extern void up_media_register(void) __attribute__((weak));

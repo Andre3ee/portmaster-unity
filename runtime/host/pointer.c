@@ -40,6 +40,18 @@
 //                       no longer reports as the d-pad; with both it reports as both (d-pad menus).
 // Pad button names: a b x y l1 r1 l2 r2 l3 r3 start select mode.
 //
+//   UA_TOUCHMAP=<control>:<x>/<y>,...   pad controls press on the screen, for games with on-screen
+//                       buttons: a finger is down at x/y (fractions of the screen) while the control
+//                       is held, several at once. Controls: the pad button names, up down left right
+//                       (d-pad), lup ldown lleft lright (left stick). Controls with the same x/y share
+//                       one finger. Without the variable, the file touchmap.txt in the current folder
+//                       is read (same entries, one or more per line, # comments). toggle:<button> in
+//                       it is UA_POINTER_TOGGLE. With pointer mode, the map works while the cursor
+//                       is switched off (toggle), so menus use the cursor and play uses the map.
+//                       While the cursor is on: menu.<button>:<x>/<y> presses there (a Back button),
+//                       goto.<button>:<x>/<y> moves the cursor there, step:<dx>/<dy> makes each d-pad
+//                       press jump the cursor by that much (fractions of the screen), for rows of icons.
+//
 // The cursor is drawn on Unity's render thread right before eglSwapBuffers (frames.c's swap hook)
 // with scissored clears only: no shader, texture or buffer of Unity's is touched, and the few GL
 // states the clears use (scissor, clear colour, colour mask, draw framebuffer, rasterizer
@@ -80,6 +92,13 @@ static struct {
 static struct { int pad_key; int dir; int key; int down; } keymap[MAX_MAP];   // dir: 1-4 the d-pad (up, down, left, right), 5-8 the left stick, or 0
 static int nkeymap, kb_dev;
 static int swap_key, swapped;               // UA_DPAD_SWAP
+static struct { int pad_key; int dir; int spot; int down; int menu; } tmap[MAX_MAP];   // UA_TOUCHMAP
+static struct { float x, y; } spots[MAX_MAP];
+static int ntmap, nspots, tm_toggle;
+static struct { int key; float x, y; } gotos[8];
+static int ngotos;
+static float step_x, step_y;                 // step: the d-pad jumps the cursor
+static int fingers_at[10], nfingers;         // the spots under a finger, in the order they went down
 enum { DS_OFF, DS_ALWAYS, DS_AUTO };
 static int dstick, dstick_both, dstick_on = 1; // UA_DPAD_STICK; dstick_on: UA_DPAD_SWAP's toggle of it
 static unsigned char no_lstick[MAX_SLOTS];  // pads whose mapping has no left stick (UA_DPAD_STICK=auto)
@@ -215,9 +234,94 @@ static void parse_keymap(const char *spec)
     }
 }
 
+static void parse_touchmap(char *buf)
+{
+    for (char *line = buf, *next; line; line = next)
+    {
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char *hash = strchr(line, '#'), *save;
+        if (hash) *hash = 0;
+        for (char *t = strtok_r(line, ", \t\r", &save); t; t = strtok_r(NULL, ", \t\r", &save))
+        {
+            char *c = strchr(t, ':');
+            double x, y;
+            if (c) *c++ = 0;
+            if (c && !strcasecmp(t, "toggle") && pad_button(c)) { tm_toggle = pad_button(c); continue; }
+            if (c && !strcasecmp(t, "step") && sscanf(c, "%lf/%lf", &x, &y) == 2 && x >= 0 && x <= 1 && y >= 0 && y <= 1)
+            { step_x = (float)(x * (P.width - 1)); step_y = (float)(y * (P.height - 1)); continue; }
+            if (c && !strncasecmp(t, "goto.", 5) && pad_button(t + 5) && sscanf(c, "%lf/%lf", &x, &y) == 2 &&
+                x >= 0 && x <= 1 && y >= 0 && y <= 1 && ngotos < 8)
+            { gotos[ngotos].key = pad_button(t + 5); gotos[ngotos].x = (float)(x * (P.width - 1));
+              gotos[ngotos++].y = (float)(y * (P.height - 1)); continue; }
+            int menu = !strncasecmp(t, "menu.", 5);
+            if (menu) t += 5;
+            int b = pad_button(t), d = b || menu ? 0 : hat_dir(t);
+            if (!c || (!b && !d) || sscanf(c, "%lf/%lf", &x, &y) != 2 || x < 0 || x > 1 || y < 0 || y > 1)
+            { fprintf(stderr, "[input] touchmap: %s: want <control>:<x>/<y> with x, y in 0..1\n", t); continue; }
+            if (ntmap >= MAX_MAP) continue;
+            float fx = (float)(x * (P.width - 1)), fy = (float)(y * (P.height - 1));
+            int sp = 0;
+            while (sp < nspots && (spots[sp].x != fx || spots[sp].y != fy)) sp++;
+            if (sp == nspots) { spots[sp].x = fx; spots[sp].y = fy; nspots++; }
+            tmap[ntmap++] = (typeof(tmap[0])){ b, d, sp, 0, menu };
+        }
+    }
+}
+
+static void load_touchmap(void)
+{
+    static char buf[4096];
+    const char *e = getenv("UA_TOUCHMAP");
+    if (e && *e) snprintf(buf, sizeof buf, "%s", e);
+    else
+    {
+        FILE *f = fopen("touchmap.txt", "r");
+        if (!f) return;
+        buf[fread(buf, 1, sizeof buf - 1, f)] = 0;
+        fclose(f);
+    }
+    parse_touchmap(buf);
+    if (ntmap) fprintf(stderr, "[input] touchmap: %d pad controls press %d places on the screen\n", ntmap, nspots);
+}
+
+static void touch_fingers(int action, int n)
+{
+    int ids[10];
+    float x[10], y[10];
+    for (int i = 0; i < n; i++) { ids[i] = fingers_at[i]; x[i] = spots[ids[i]].x; y[i] = spots[ids[i]].y; }
+    up_inject_touch(action, n, ids, x, y);
+}
+
+// a finger goes down at a spot with the first control that holds it and up with the last
+static void tmap_set(int i, int down)
+{
+    if (down == tmap[i].down) return;
+    tmap[i].down = down;
+    int sp = tmap[i].spot, others = 0, at = 0;
+    for (int j = 0; j < ntmap; j++) others |= j != i && tmap[j].spot == sp && tmap[j].down;
+    if (others) return;
+    while (at < nfingers && fingers_at[at] != sp) at++;
+    if (down)
+    {
+        if (at < nfingers || nfingers >= 10) return;
+        fingers_at[nfingers++] = sp;
+        touch_fingers(at ? UP_ACTION_POINTER_DOWN | (at << 8) : UP_ACTION_DOWN, nfingers);
+    }
+    else
+    {
+        if (at == nfingers) return;
+        touch_fingers(nfingers == 1 ? UP_ACTION_UP : UP_ACTION_POINTER_UP | (at << 8), nfingers);
+        memmove(&fingers_at[at], &fingers_at[at + 1], (size_t)(--nfingers - at) * sizeof fingers_at[0]);
+    }
+}
+
+static int tmap_active(void) { return ntmap && !(P.events && P.on); }
+
 int pointer_init(int width, int height, int *next_id)
 {
     P.width = width > 0 ? width : 640; P.height = height > 0 ? height : 480;
+    load_touchmap();
     const char *km = getenv("UA_KEYMAP");
     if (km && *km)
     {
@@ -272,7 +376,7 @@ int pointer_init(int width, int height, int *next_id)
         if (!k || !mb) { fprintf(stderr, "[input] UA_POINTER_BUTTONS: %s: want <button>:left|right|middle\n", t); continue; }
         P.buttons[P.nbuttons].key = k; P.buttons[P.nbuttons++].button = mb;
     }
-    P.toggle_key = getenv("UA_POINTER_TOGGLE") ? pad_button(getenv("UA_POINTER_TOGGLE")) : 0;
+    P.toggle_key = getenv("UA_POINTER_TOGGLE") ? pad_button(getenv("UA_POINTER_TOGGLE")) : tm_toggle;
     P.hide_s = getenv("UA_POINTER_HIDE") ? atof(getenv("UA_POINTER_HIDE")) : 0;
     P.draw = !(getenv("UA_POINTER_CURSOR") && !strcmp(getenv("UA_POINTER_CURSOR"), "0"));
     P.in_shots = getenv("UA_POINTER_SHOTS") && strcmp(getenv("UA_POINTER_SHOTS"), "0") != 0;
@@ -338,6 +442,8 @@ static void set_on(int on)
         memset(pressed, 0, sizeof pressed);
         if (P.events == EV_MOUSE) up_inject_mouse(P.mouse_dev, UP_ACTION_HOVER_EXIT, 0, (float)lround(px), (float)lround(py), 0, 0);
     }
+    for (int i = 0; i < ntmap; i++) tmap_set(i, 0);           // fingers off before the meaning changes
+    if (ntmap) resend = 1;                                    // a held direction changes meaning
     P.on = on;
     shown = on;
     fprintf(stderr, "[input] pointer mode %s\n", on ? "on" : "off");
@@ -397,14 +503,33 @@ static void dpad_stick(int slot, float *v)
     if (!dstick_both) v[4] = v[5] = 0;
 }
 
+static void cursor_to(float x, float y)
+{
+    px = x < 0 ? 0 : x > P.width - 1 ? P.width - 1 : x;
+    py = y < 0 ? 0 : y > P.height - 1 ? P.height - 1 : y;
+    draw_x = (int)lround(px); draw_y = (int)lround(py);
+    t_moved = now_s();
+    send_move();
+}
+
 int pointer_key(int keycode, int down)
 {
     if (swap_key && keycode == swap_key) { if (down) set_swapped(dstick ? dstick_on : !swapped); return 1; }
     for (int i = 0; i < nkeymap; i++)
         if (keymap[i].pad_key == keycode) { key_set(i, down); return 1; }
+    if (P.events && P.toggle_key && keycode == P.toggle_key) { if (down) set_on(!P.on); return 1; }
+    if (tmap_active())
+    {
+        int taken = 0;
+        for (int i = 0; i < ntmap; i++) if (!tmap[i].menu && tmap[i].pad_key == keycode) { tmap_set(i, down); taken = 1; }
+        if (taken) return 1;
+    }
     if (!P.events) return 0;
-    if (P.toggle_key && keycode == P.toggle_key) { if (down) set_on(!P.on); return 1; }
     if (!P.on) return 0;
+    for (int i = 0; i < ntmap; i++)
+        if (tmap[i].menu && tmap[i].pad_key == keycode) { if (!down || !touching) tmap_set(i, down); return 1; }
+    for (int i = 0; i < ngotos; i++)
+        if (gotos[i].key == keycode) { if (down) cursor_to(gotos[i].x, gotos[i].y); return 1; }
     for (int i = 0; i < P.nbuttons; i++)
         if (P.buttons[i].key == keycode)
         {
@@ -437,18 +562,49 @@ static void keymap_hat(float *v)
     if (stick_used) v[0] = v[1] = 0;
 }
 
+// directions of the touchmap, as the keymap's
+static void touchmap_axes(float *v)
+{
+    int hat_used = 0, stick_used = 0, want[MAX_MAP];
+    for (int i = 0; i < ntmap; i++)
+    {
+        int d = tmap[i].dir;
+        if (!d || tmap[i].menu) continue;
+        const float *a = d > 4 ? v : v + 4;
+        if (d > 4) { stick_used = 1; d -= 4; } else hat_used = 1;
+        want[i] = d == 1 ? a[1] < -0.4f : d == 2 ? a[1] > 0.4f : d == 3 ? a[0] < -0.4f : a[0] > 0.4f;
+    }
+    for (int pass = 0; pass < 2; pass++)          // releases first: left lifts before right goes down
+        for (int i = 0; i < ntmap; i++) if (tmap[i].dir && want[i] == pass) tmap_set(i, pass);
+    if (hat_used) v[4] = v[5] = 0;
+    if (stick_used) v[0] = v[1] = 0;
+}
+
 void pointer_axes(int slot, float *v)
 {
     if (slot < 0 || slot >= MAX_SLOTS) return;
     if (swapped) { float t = v[0]; v[0] = v[4]; v[4] = t; t = v[1]; v[1] = v[5]; v[5] = t; }
     dpad_stick(slot, v);
     keymap_hat(v);
+    if (tmap_active()) touchmap_axes(v);
     if (!P.events) return;
     stick[slot][0] = stick[slot][1] = hat[slot][0] = hat[slot][1] = scroll_y[slot] = 0;
     if (!P.on) return;
     if (P.move & MV_LSTICK) { stick[slot][0] += v[0]; stick[slot][1] += v[1]; v[0] = v[1] = 0; }
     if (P.move & MV_RSTICK) { stick[slot][0] += v[2]; stick[slot][1] += v[3]; v[2] = v[3] = 0; }
-    if (P.move & MV_DPAD) { hat[slot][0] = v[4]; hat[slot][1] = v[5]; v[4] = v[5] = 0; }
+    if (P.move & MV_DPAD)
+    {
+        if (step_x > 0 || step_y > 0)
+        {
+            static int was_x, was_y;           // one jump a press
+            int hx = (v[4] > 0.5f) - (v[4] < -0.5f), hy = (v[5] > 0.5f) - (v[5] < -0.5f);
+            int jx = hx != was_x ? hx : 0, jy = hy != was_y ? hy : 0;
+            was_x = hx; was_y = hy;
+            if (jx || jy) cursor_to((float)px + jx * step_x, (float)py + jy * step_y);
+        }
+        else { hat[slot][0] = v[4]; hat[slot][1] = v[5]; }
+        v[4] = v[5] = 0;
+    }
     if (P.scroll_rstick) { scroll_y[slot] = v[3]; v[2] = v[3] = 0; }
 }
 
