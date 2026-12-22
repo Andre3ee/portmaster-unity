@@ -52,7 +52,6 @@ Button positions are defined in `ports/frlegends/touchmap.txt` as fractions of t
 
 - Real-money purchases and rewarded ads do not work, because there are no Google Play services on the device.
 - Multiplayer has not been properly tested.
-- Modified APKs are not supported.
 
 ## Troubleshooting
 
