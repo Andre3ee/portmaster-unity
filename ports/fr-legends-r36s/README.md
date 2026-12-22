@@ -10,6 +10,12 @@ An unofficial port that runs the Android version of **FR Legends** natively on t
 |---|---|
 | ![Driving](https://raw.githubusercontent.com/Andre3ee/portmaster-unity/main/ports/fr-legends-r36s/screenshots/driving-1.png) | ![Drifting](https://raw.githubusercontent.com/Andre3ee/portmaster-unity/main/ports/fr-legends-r36s/screenshots/driving-2.png) |
 
+## Account and save data
+
+With the console connected to Wi-Fi, you can sign in to your own FR Legends account and load the data you have on your phone.
+
+Online play with other players has **not been tested**.
+
 ## Requirements
 
 - An R36S with PortMaster (tested on one device only)
@@ -51,7 +57,7 @@ Button positions are defined in `ports/frlegends/touchmap.txt` as fractions of t
 ## Known limitations
 
 - Real-money purchases and rewarded ads do not work, because there are no Google Play services on the device.
-- Multiplayer has not been properly tested.
+- Online play with other players has not been tested.
 
 ## Troubleshooting
 
