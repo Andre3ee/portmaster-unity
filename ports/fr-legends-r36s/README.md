@@ -4,6 +4,12 @@ An unofficial port that runs the Android version of **FR Legends** natively on t
 
 **The game is not included.** You need your own copy. This project is not affiliated with or endorsed by the developers of FR Legends.
 
+![Main menu](https://raw.githubusercontent.com/Andre3ee/portmaster-unity/main/ports/fr-legends-r36s/screenshots/menu.png)
+
+| | |
+|---|---|
+| ![Driving](https://raw.githubusercontent.com/Andre3ee/portmaster-unity/main/ports/fr-legends-r36s/screenshots/driving-1.png) | ![Drifting](https://raw.githubusercontent.com/Andre3ee/portmaster-unity/main/ports/fr-legends-r36s/screenshots/driving-2.png) |
+
 ## Requirements
 
 - An R36S with PortMaster (tested on one device only)
