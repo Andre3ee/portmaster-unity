@@ -2,9 +2,9 @@
 # steering: d-pad and left stick
 left:0.085/0.85    lleft:0.085/0.85
 right:0.273/0.85   lright:0.273/0.85
-r2:0.925/0.87      # throttle
-l2:0.778/0.87      # brake
-a:0.938/0.70       # handbrake
+a:0.925/0.87       # throttle
+r2:0.938/0.70      # handbrake
+b:0.778/0.87       # brake
 y:0.519/0.04       # camera
 x:0.955/0.238      # headlights
 start:0.437/0.04   # pause

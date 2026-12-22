@@ -39,10 +39,10 @@ The game has two modes. Press **SELECT** to switch between them: use the cursor 
 |---|---|---|
 | Left stick | Move cursor | Steer |
 | D-pad | Move cursor one slot | Steer |
-| A | Click | Handbrake |
-| B | Back | - |
-| R2 | Next car (garage) | Throttle |
-| L2 | Previous car (garage) | Brake |
+| A | Click | Throttle |
+| B | Back | Brake |
+| R2 | Next car (garage) | Handbrake |
+| L2 | Previous car (garage) | - |
 | L1 | Jump to first owned part | - |
 | R1 | Jump to first shop part | - |
 | Y | - | Camera |
