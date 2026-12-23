@@ -18,7 +18,7 @@ Online play works.
 
 ## Requirements
 
-- An R36S with PortMaster (tested on one device only)
+- An R36S with PortMaster (tested on one device only, running dArkOSen 11/11/2026)
 - FR Legends **0.4.7** for Android, as a `.apks`, `.apkm` or `.xapk` file that includes the `arm64_v8a` split
 - About 500 MB free on the SD card
 
