@@ -14,7 +14,7 @@ An unofficial port that runs the Android version of **FR Legends** natively on t
 
 With the console connected to Wi-Fi, you can sign in to your own FR Legends account and load the data you have on your phone.
 
-Online play with other players has **not been tested**.
+Online play works.
 
 ## Requirements
 
@@ -52,12 +52,36 @@ The game has two modes. Press **SELECT** to switch between them: use the cursor 
 
 In the game settings, choose **arrow buttons** for steering.
 
+### Drone camera (replays)
+
+Open the drone camera in a replay, then press **L2**. If the cursor is visible, press **SELECT** first (with the cursor on, L2 changes car in the garage).
+
+| Button | Drone mode |
+|---|---|
+| Left stick | Up, down, rotate |
+| Right stick | Forward, backward, sideways |
+| Y | Hide |
+| START | Leave the drone camera |
+| L2 | Switch the drone controls off |
+| SELECT | Show the cursor |
+
 Button positions are defined in `ports/frlegends/touchmap.txt` as fractions of the screen. You can edit them without recompiling.
 
 ## Known limitations
 
 - Real-money purchases and rewarded ads do not work, because there are no Google Play services on the device.
-- Online play with other players has not been tested.
+
+## Optional: hide the on-screen driving buttons
+
+`hide_buttons.py` makes a copy of your own `base.apk` in which the steering arrows, pedals and handbrake are transparent. The physical buttons keep working. Run it on a PC (Linux or WSL):
+
+```bash
+python3 -m venv unitypy
+unitypy/bin/pip install UnityPy
+unitypy/bin/python hide_buttons.py base.apk base_hidden.apk
+```
+
+On the SD card, keep the original as `base_original.apk` and rename `base_hidden.apk` to `base.apk`. Tested with FR Legends 0.4.7. Do not share the modified APK.
 
 ## Troubleshooting
 
@@ -68,6 +92,7 @@ The log is in `ports/frlegends/log.txt`. Check it for personal information befor
 - Stubs for Google's consent SDK (UMP) and Mobile Ads initialisation, so the game no longer hangs on the loading screen
 - Java method lookup accepts dotted class names in signatures
 - Touch mapping from gamepad buttons to screen positions (`touchmap.txt`)
+- Analog sticks dragging the on-screen joysticks of the drone camera
 
 ## Credits and licence
 

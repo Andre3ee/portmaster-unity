@@ -43,7 +43,11 @@
 //   UA_TOUCHMAP=<control>:<x>/<y>,...   pad controls press on the screen, for games with on-screen
 //                       buttons: a finger is down at x/y (fractions of the screen) while the control
 //                       is held, several at once. Controls: the pad button names, up down left right
-//                       (d-pad), lup ldown lleft lright (left stick). Controls with the same x/y share
+//                       (d-pad), lup ldown lleft lright (left stick), rup rdown rleft rright (right stick).
+//                       ldrag:<x>/<y> and rdrag:<x>/<y>: that stick drags a finger from x/y, by up to
+//                       dragradius:<fraction of the height> (default 0.15).
+//                       drone.<control>:<x>/<y> is a second map,
+//                       switched on and off by drone:<button>. Controls with the same x/y share
 //                       one finger. Without the variable, the file touchmap.txt in the current folder
 //                       is read (same entries, one or more per line, # comments). toggle:<button> in
 //                       it is UA_POINTER_TOGGLE. With pointer mode, the map works while the cursor
@@ -72,7 +76,7 @@
 enum { EV_MOUSE = 1, EV_TOUCH = 2 };
 enum { MV_LSTICK = 1, MV_RSTICK = 2, MV_DPAD = 4 };
 #define MAX_SLOTS 8
-#define MAX_MAP 24
+#define MAX_MAP 48
 
 static struct {
     int events;                 // 0: pointer mode not configured
@@ -92,12 +96,17 @@ static struct {
 static struct { int pad_key; int dir; int key; int down; } keymap[MAX_MAP];   // dir: 1-4 the d-pad (up, down, left, right), 5-8 the left stick, or 0
 static int nkeymap, kb_dev;
 static int swap_key, swapped;               // UA_DPAD_SWAP
-static struct { int pad_key; int dir; int spot; int down; int menu; } tmap[MAX_MAP];   // UA_TOUCHMAP
+static struct { int pad_key; int dir; int spot; int down; int menu; int drone; } tmap[MAX_MAP];   // UA_TOUCHMAP
 static struct { float x, y; } spots[MAX_MAP];
 static int ntmap, nspots, tm_toggle;
+// ldrag/rdrag (dir 13/14): a stick drags a finger from a centre, for on-screen joysticks
+static struct { float ox, oy, tx, ty; double t; } drag[2];
+static float drag_r;                        // full deflection, pixels (dragradius:, of the height)
+static int drone_key, drone_on, drone_from;   // drone:<button>: the drone.<control> map and back to where it was
 static struct { int key; float x, y; } gotos[8];
 static int ngotos;
 static float step_x, step_y;                 // step: the d-pad jumps the cursor
+static int finger_id[10];                    // their Android pointer ids: 0..9, not the spot numbers
 static int fingers_at[10], nfingers;         // the spots under a finger, in the order they went down
 enum { DS_OFF, DS_ALWAYS, DS_AUTO };
 static int dstick, dstick_both, dstick_on = 1; // UA_DPAD_STICK; dstick_on: UA_DPAD_SWAP's toggle of it
@@ -147,8 +156,9 @@ static int key_code(const char *n)
 
 static int hat_dir(const char *n)
 {
-    static const char *d[] = { "up", "down", "left", "right", "lup", "ldown", "lleft", "lright" };
-    for (int i = 0; i < 8; i++) if (!strcasecmp(n, d[i])) return i + 1;
+    static const char *d[] = { "up", "down", "left", "right", "lup", "ldown", "lleft", "lright",
+                               "rup", "rdown", "rleft", "rright" };
+    for (int i = 0; i < 12; i++) if (!strcasecmp(n, d[i])) return i + 1;
     return 0;
 }
 
@@ -254,9 +264,23 @@ static void parse_touchmap(char *buf)
                 x >= 0 && x <= 1 && y >= 0 && y <= 1 && ngotos < 8)
             { gotos[ngotos].key = pad_button(t + 5); gotos[ngotos].x = (float)(x * (P.width - 1));
               gotos[ngotos++].y = (float)(y * (P.height - 1)); continue; }
+            if (c && !strcasecmp(t, "drone") && pad_button(c)) { drone_key = pad_button(c); continue; }
+            if (c && !strcasecmp(t, "dragradius") && sscanf(c, "%lf", &x) == 1 && x > 0 && x <= 0.5)
+            { drag_r = (float)(x * P.height); continue; }
             int menu = !strncasecmp(t, "menu.", 5);
             if (menu) t += 5;
+            int drone = !menu && !strncasecmp(t, "drone.", 6);
+            if (drone) t += 6;
             int b = pad_button(t), d = b || menu ? 0 : hat_dir(t);
+            int dg = menu ? -1 : !strcasecmp(t, "ldrag") ? 0 : !strcasecmp(t, "rdrag") ? 1 : -1;
+            if (dg >= 0 && c && sscanf(c, "%lf/%lf", &x, &y) == 2 && x >= 0 && x <= 1 && y >= 0 && y <= 1 &&
+                ntmap < MAX_MAP && nspots < MAX_MAP)
+            {
+                drag[dg].ox = (float)(x * (P.width - 1)); drag[dg].oy = (float)(y * (P.height - 1));
+                spots[nspots].x = -1 - dg; spots[nspots].y = -1;      // its own spot, never shared
+                tmap[ntmap++] = (typeof(tmap[0])){ 0, 13 + dg, nspots++, 0, 0, drone };
+                continue;
+            }
             if (!c || (!b && !d) || sscanf(c, "%lf/%lf", &x, &y) != 2 || x < 0 || x > 1 || y < 0 || y > 1)
             { fprintf(stderr, "[input] touchmap: %s: want <control>:<x>/<y> with x, y in 0..1\n", t); continue; }
             if (ntmap >= MAX_MAP) continue;
@@ -264,14 +288,15 @@ static void parse_touchmap(char *buf)
             int sp = 0;
             while (sp < nspots && (spots[sp].x != fx || spots[sp].y != fy)) sp++;
             if (sp == nspots) { spots[sp].x = fx; spots[sp].y = fy; nspots++; }
-            tmap[ntmap++] = (typeof(tmap[0])){ b, d, sp, 0, menu };
+            tmap[ntmap++] = (typeof(tmap[0])){ b, d, sp, 0, menu, drone };
         }
     }
 }
 
 static void load_touchmap(void)
 {
-    static char buf[4096];
+    drag_r = 0.15f * P.height;
+    static char buf[8192];
     const char *e = getenv("UA_TOUCHMAP");
     if (e && *e) snprintf(buf, sizeof buf, "%s", e);
     else
@@ -289,7 +314,7 @@ static void touch_fingers(int action, int n)
 {
     int ids[10];
     float x[10], y[10];
-    for (int i = 0; i < n; i++) { ids[i] = fingers_at[i]; x[i] = spots[ids[i]].x; y[i] = spots[ids[i]].y; }
+    for (int i = 0; i < n; i++) { ids[i] = finger_id[i]; x[i] = spots[fingers_at[i]].x; y[i] = spots[fingers_at[i]].y; }
     up_inject_touch(action, n, ids, x, y);
 }
 
@@ -305,13 +330,19 @@ static void tmap_set(int i, int down)
     if (down)
     {
         if (at < nfingers || nfingers >= 10) return;
+        int id = 0;
+        for (int j = 0; j < nfingers; j++) if (finger_id[j] == id) { id++; j = -1; }   // lowest free
+        finger_id[nfingers] = id;
         fingers_at[nfingers++] = sp;
+        if (drone_on) fprintf(stderr, "[input] %.3f drone down %d,%d id %d\n", now_s(), (int)spots[sp].x, (int)spots[sp].y, id);
         touch_fingers(at ? UP_ACTION_POINTER_DOWN | (at << 8) : UP_ACTION_DOWN, nfingers);
     }
     else
     {
         if (at == nfingers) return;
+        if (drone_on) fprintf(stderr, "[input] %.3f drone up %d,%d id %d\n", now_s(), (int)spots[sp].x, (int)spots[sp].y, finger_id[at]);
         touch_fingers(nfingers == 1 ? UP_ACTION_UP : UP_ACTION_POINTER_UP | (at << 8), nfingers);
+        memmove(&finger_id[at], &finger_id[at + 1], (size_t)(nfingers - at - 1) * sizeof finger_id[0]);
         memmove(&fingers_at[at], &fingers_at[at + 1], (size_t)(--nfingers - at) * sizeof fingers_at[0]);
     }
 }
@@ -419,6 +450,7 @@ static void set_buttons(int now_held)
     if (P.events == EV_TOUCH)
     {
         int t = (now_held & UP_BUTTON_PRIMARY) != 0;
+        if (t != touching) fprintf(stderr, "[input] %.3f cursor %s %d,%d\n", now_s(), t ? "down" : "up", (int)x, (int)y);
         if (t != touching) up_inject_touch(t ? UP_ACTION_DOWN : UP_ACTION_UP, 1, NULL, &x, &y);
         touching = t;
         held = now_held;
@@ -448,6 +480,23 @@ static void set_on(int on)
     shown = on;
     fprintf(stderr, "[input] pointer mode %s\n", on ? "on" : "off");
     if (on) { sent_x = sent_y = -1; t_moved = now_s(); send_move(); }
+}
+
+// the drone button (replay camera): to the drone map, and back to the cursor or the driving map
+static void drone_switch(void)
+{
+    if (drone_on) { drone_on = 0; set_on(drone_from); }
+    else { drone_from = P.on; set_on(0); for (int i = 0; i < ntmap; i++) tmap_set(i, 0); drone_on = 1; }
+    resend = 1;
+    fprintf(stderr, "[input] drone map %s\n", drone_on ? "on" : "off");
+}
+
+// with the cursor on, a button that already has a menu action keeps it
+static int menu_has(int keycode)
+{
+    for (int i = 0; i < ntmap; i++) if (tmap[i].menu && tmap[i].pad_key == keycode) return 1;
+    for (int i = 0; i < ngotos; i++) if (gotos[i].key == keycode) return 1;
+    return 0;
 }
 
 // a mapped key goes down with the first control that holds it and up with the last
@@ -517,11 +566,12 @@ int pointer_key(int keycode, int down)
     if (swap_key && keycode == swap_key) { if (down) set_swapped(dstick ? dstick_on : !swapped); return 1; }
     for (int i = 0; i < nkeymap; i++)
         if (keymap[i].pad_key == keycode) { key_set(i, down); return 1; }
-    if (P.events && P.toggle_key && keycode == P.toggle_key) { if (down) set_on(!P.on); return 1; }
+    if (P.events && drone_key && keycode == drone_key && (drone_on || !P.on || !menu_has(keycode))) { if (down) drone_switch(); return 1; }
+    if (P.events && P.toggle_key && keycode == P.toggle_key) { if (down) { drone_on = 0; set_on(!P.on); } return 1; }
     if (tmap_active())
     {
         int taken = 0;
-        for (int i = 0; i < ntmap; i++) if (!tmap[i].menu && tmap[i].pad_key == keycode) { tmap_set(i, down); taken = 1; }
+        for (int i = 0; i < ntmap; i++) if (!tmap[i].menu && tmap[i].drone == drone_on && tmap[i].pad_key == keycode) { tmap_set(i, down); taken = 1; }
         if (taken) return 1;
     }
     if (!P.events) return 0;
@@ -547,37 +597,56 @@ int pointer_key(int keycode, int down)
 // way -> key presses; the axes a direction is mapped on are then taken
 static void keymap_hat(float *v)
 {
-    int hat_used = 0, stick_used = 0, want[MAX_MAP];
+    int hat_used = 0, stick_used = 0, rstick_used = 0, want[MAX_MAP];
     for (int i = 0; i < nkeymap; i++)
     {
         int d = keymap[i].dir;
         if (!d) continue;
-        const float *a = d > 4 ? v : v + 4;
-        if (d > 4) { stick_used = 1; d -= 4; } else hat_used = 1;
+        const float *a = d > 8 ? v + 2 : d > 4 ? v : v + 4;
+        if (d > 8) { rstick_used = 1; d -= 8; } else if (d > 4) { stick_used = 1; d -= 4; } else hat_used = 1;
         want[i] = d == 1 ? a[1] < -0.5f : d == 2 ? a[1] > 0.5f : d == 3 ? a[0] < -0.5f : a[0] > 0.5f;
     }
     for (int pass = 1; pass >= 0; pass--)          // presses first: a key that changes hands stays down
         for (int i = 0; i < nkeymap; i++) if (keymap[i].dir && want[i] == pass) key_set(i, pass);
     if (hat_used) v[4] = v[5] = 0;
     if (stick_used) v[0] = v[1] = 0;
+    if (rstick_used) v[2] = v[3] = 0;
 }
 
 // directions of the touchmap, as the keymap's
 static void touchmap_axes(float *v)
 {
-    int hat_used = 0, stick_used = 0, want[MAX_MAP];
+    int hat_used = 0, stick_used = 0, rstick_used = 0, want[MAX_MAP];
     for (int i = 0; i < ntmap; i++)
     {
         int d = tmap[i].dir;
-        if (!d || tmap[i].menu) continue;
-        const float *a = d > 4 ? v : v + 4;
-        if (d > 4) { stick_used = 1; d -= 4; } else hat_used = 1;
+        want[i] = 0;
+        if (d > 12)
+        {
+            int g = d - 13, sp = tmap[i].spot;
+            float *a = g ? v + 2 : v;
+            float m = sqrtf(a[0] * a[0] + a[1] * a[1]);
+            if (tmap[i].drone == drone_on && m > 0.25f)
+            {
+                float k = drag_r / (m > 1 ? m : 1);
+                drag[g].tx = drag[g].ox + a[0] * k; drag[g].ty = drag[g].oy + a[1] * k;
+                if (!tmap[i].down)                  // down on the centre; the drag follows in drag_tick
+                { spots[sp].x = drag[g].ox; spots[sp].y = drag[g].oy; drag[g].t = now_s(); tmap_set(i, 1); }
+            }
+            else tmap_set(i, 0);
+            if (tmap[i].drone == drone_on) { if (g) rstick_used = 1; else stick_used = 1; }
+            continue;
+        }
+        if (!d || tmap[i].menu || tmap[i].drone != drone_on) continue;
+        const float *a = d > 8 ? v + 2 : d > 4 ? v : v + 4;
+        if (d > 8) { rstick_used = 1; d -= 8; } else if (d > 4) { stick_used = 1; d -= 4; } else hat_used = 1;
         want[i] = d == 1 ? a[1] < -0.4f : d == 2 ? a[1] > 0.4f : d == 3 ? a[0] < -0.4f : a[0] > 0.4f;
     }
     for (int pass = 0; pass < 2; pass++)          // releases first: left lifts before right goes down
-        for (int i = 0; i < ntmap; i++) if (tmap[i].dir && want[i] == pass) tmap_set(i, pass);
+        for (int i = 0; i < ntmap; i++) if (tmap[i].dir && tmap[i].dir <= 12 && want[i] == pass) tmap_set(i, pass);
     if (hat_used) v[4] = v[5] = 0;
     if (stick_used) v[0] = v[1] = 0;
+    if (rstick_used) v[2] = v[3] = 0;
 }
 
 void pointer_axes(int slot, float *v)
@@ -658,8 +727,23 @@ void pointer_frames(unsigned long presented)
     fprintf(stderr, "[input] pointer at %d,%d sent again after frame %lu (Unity drops what was sent before)\n", x, y, presented);
 }
 
+// a moment after the finger went down on the centre, it moves to where the stick points
+static void drag_tick(void)
+{
+    int moved = 0;
+    for (int i = 0; i < ntmap; i++)
+    {
+        int g = tmap[i].dir - 13, sp = tmap[i].spot;
+        if (g < 0 || !tmap[i].down || now_s() - drag[g].t < 0.05) continue;
+        if (spots[sp].x == drag[g].tx && spots[sp].y == drag[g].ty) continue;
+        spots[sp].x = drag[g].tx; spots[sp].y = drag[g].ty; moved = 1;
+    }
+    if (moved) touch_fingers(UP_ACTION_MOVE, nfingers);
+}
+
 void pointer_tick(void)
 {
+    drag_tick();
     if (!pointer_enabled()) return;
     double t = now_s(), dt = t - t_last;
     t_last = t;

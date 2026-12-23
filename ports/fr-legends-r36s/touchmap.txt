@@ -17,3 +17,11 @@ menu.r2:0.93/0.49      # right arrow (next car)
 step:0.0915/0.083      # each d-pad press moves the cursor one slot
 goto.l1:0.086/0.925    # cursor to the first owned part
 goto.r1:0.77/0.925     # cursor to the first shop part
+
+# --- drone (L2 switches driving <-> drone) ---
+drone:l2
+# each stick drags a finger from the middle of its arrows
+drone.ldrag:0.243/0.478   drone.rdrag:0.747/0.475
+dragradius:0.15           # how far the finger goes at full tilt
+drone.y:0.497/0.04        # Hide
+drone.start:0.947/0.055   # red button: leave
